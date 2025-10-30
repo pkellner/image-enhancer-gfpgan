@@ -19,14 +19,21 @@ function resolvePythonBin(): string {
   const envBin = process.env.PYTHON_BIN;
   if (envBin && (existsSync(envBin) || !envBin.includes('/'))) {
     // If it's an absolute/relative path that exists, or a bare command (no slash), use it
+    console.log('[python] using process.env.PYTHON_BIN:', envBin);
     return envBin;
   }
   const venvBin = path.join(ROOT, '.venv', 'bin', 'python');
-  if (existsSync(venvBin)) return venvBin;
+  const venvExists = existsSync(venvBin);
+  console.log('[python] venv candidate:', venvBin, 'exists?', venvExists);
+  if (venvExists) return venvBin;
   // Fallbacks rely on PATH inside the container/host
+  console.log('[python] falling back to "python3" on PATH');
   return 'python3'; // will resolve to system python3, or fail back to PATH error
 }
 const PYTHON_BIN = resolvePythonBin();
+console.log('[startup] PATH =', process.env.PATH);
+console.log('[startup] process.env.PYTHON_BIN =', process.env.PYTHON_BIN);
+console.log('[startup] resolved PYTHON_BIN =', PYTHON_BIN);
 const RUNNER = path.join(ROOT, 'python', 'gfpgan_runner.py');
 const TIMEOUT_MS = Number(process.env.PREDICTION_TIMEOUT_MS || 120000);
 
@@ -152,6 +159,7 @@ app.post('/v1/predictions', async (req, reply) => {
   await fs.writeFile(inputPath, JSON.stringify({ version: body?.version ?? 'local-gfpgan', input }, null, 2));
 
   const args = [RUNNER, '--job', id, '--json', inputPath, '--out', OUTPUTS_DIR];
+  console.log('[spawn] cmd:', PYTHON_BIN, 'args:', JSON.stringify(args));
   const child = spawn(PYTHON_BIN, args, { cwd: ROOT });
 
   let stdout = '';
@@ -170,6 +178,11 @@ app.post('/v1/predictions', async (req, reply) => {
   }, TIMEOUT_MS);
 
   const exitCode: number = await new Promise((resolve) => {
+    child.on('error', (err: any) => {
+      try { console.error('[spawn:error]', err?.message || err); } catch {}
+      stderr += `\nspawn error: ${err?.message || String(err)}`;
+      resolve(-127);
+    });
     child.on('close', (code) => resolve(code ?? 0));
   });
   clearTimeout(killer);

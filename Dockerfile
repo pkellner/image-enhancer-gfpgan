@@ -1,63 +1,67 @@
-# Multi-arch (arm64, amd64) friendly image with Python 3.11 + Node 22
-# Runs CPU-only (or MPS on macOS host outside Docker). CUDA is not used.
+## Multi-stage image:
+## 1) Build TypeScript with Node 22
+## 2) Runtime on Node 22 + Python 3.11 and required libs
 
-FROM python:3.11-slim AS base
+FROM node:22-bookworm-slim AS nodebuild
+
+WORKDIR /app
+COPY package.json package-lock.json* tsconfig.json ./
+RUN npm ci
+COPY src ./src
+COPY public ./public
+RUN npm run build
+
+FROM node:22-bookworm-slim AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# System deps for OpenCV and building
+# System deps for Python + OpenCV + build toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl git git-lfs \
+    python3 python3-venv python3-pip \
     libgl1 libglib2.0-0 \
     build-essential patch liblmdb-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-# Ensure git-lfs is initialized (harmless if unused)
-RUN git lfs install || true
-
-# Install Node.js 22
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-  && apt-get update && apt-get install -y --no-install-recommends nodejs \
   && rm -rf /var/lib/apt/lists/*
+
+# Initialize git-lfs (harmless if unused)
+RUN git lfs install || true
 
 WORKDIR /app
 
-# Copy Node files and install
-COPY package.json package-lock.json* tsconfig.json ./
-RUN npm ci || npm install
+# Bring built server and static assets
+COPY --from=nodebuild /app/dist ./dist
+COPY --from=nodebuild /app/public ./public
 
-# Copy source
-COPY src ./src
-COPY public ./public
-COPY scripts ./scripts
+# Python code and scripts
 COPY python ./python
+COPY scripts ./scripts
 
-# Python venv and deps (robust: use system lmdb and available toolchain)
+# Create venv and install Python deps
 ENV LMDB_FORCE_SYSTEM=1 \
-    PIP_NO_CACHE_DIR=1
-RUN python -m venv .venv \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app/python \
+    PORT=9200 \
+    PREDICTION_TIMEOUT_MS=180000
+
+RUN python3 -m venv .venv \
   && . .venv/bin/activate \
   && pip install --upgrade pip \
   && pip install -r python/requirements.txt
 
-# sitecustomize shim: ensure Python finds it
-ENV PYTHONPATH=/app/python
+# Expose venv Python on PATH and set explicit binary for the Node server
+ENV PATH="/app/.venv/bin:${PATH}" \
+    PYTHON_BIN=/app/.venv/bin/python
 
 # Prefetch GFPGAN model weights at build time to avoid runtime downloads
-RUN . .venv/bin/activate \
-  && python - <<'PY'
+RUN python - <<'PY'
 from gfpgan_runner import ensure_gfpgan_model
 print(ensure_gfpgan_model('GFPGANv1.4'))
 PY
 
-ENV PORT=9200 \
-    PYTHON_BIN=/app/.venv/bin/python \
-    PREDICTION_TIMEOUT_MS=180000
-
 EXPOSE 9200
 
-CMD ["npx", "tsx", "src/server.ts"]
+CMD ["node", "--enable-source-maps", "dist/server.js"]
 
 
