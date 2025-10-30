@@ -3,6 +3,7 @@ import fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { spawn } from 'child_process';
 import { promises as fs } from 'fs';
+import { existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -14,7 +15,18 @@ const app = fastify({ logger: true, bodyLimit: 26 * 1024 * 1024 });
 const ROOT = path.resolve(process.cwd());
 const OUTPUTS_DIR = path.join(ROOT, 'outputs');
 const JOBS_DIR = path.join(ROOT, 'jobs');
-const PYTHON_BIN = process.env.PYTHON_BIN || path.join(ROOT, '.venv', 'bin', 'python');
+function resolvePythonBin(): string {
+  const envBin = process.env.PYTHON_BIN;
+  if (envBin && (existsSync(envBin) || !envBin.includes('/'))) {
+    // If it's an absolute/relative path that exists, or a bare command (no slash), use it
+    return envBin;
+  }
+  const venvBin = path.join(ROOT, '.venv', 'bin', 'python');
+  if (existsSync(venvBin)) return venvBin;
+  // Fallbacks rely on PATH inside the container/host
+  return 'python3'; // will resolve to system python3, or fail back to PATH error
+}
+const PYTHON_BIN = resolvePythonBin();
 const RUNNER = path.join(ROOT, 'python', 'gfpgan_runner.py');
 const TIMEOUT_MS = Number(process.env.PREDICTION_TIMEOUT_MS || 120000);
 

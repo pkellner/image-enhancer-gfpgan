@@ -9,10 +9,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # System deps for OpenCV and building
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git \
+    ca-certificates curl git git-lfs \
     libgl1 libglib2.0-0 \
     build-essential patch liblmdb-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# Ensure git-lfs is initialized (harmless if unused)
+RUN git lfs install || true
 
 # Install Node.js 22
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
@@ -41,6 +44,13 @@ RUN python -m venv .venv \
 
 # sitecustomize shim: ensure Python finds it
 ENV PYTHONPATH=/app/python
+
+# Prefetch GFPGAN model weights at build time to avoid runtime downloads
+RUN . .venv/bin/activate \
+  && python - <<'PY'
+from gfpgan_runner import ensure_gfpgan_model
+print(ensure_gfpgan_model('GFPGANv1.4'))
+PY
 
 ENV PORT=9200 \
     PYTHON_BIN=/app/.venv/bin/python \
