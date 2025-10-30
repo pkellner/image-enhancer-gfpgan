@@ -30,9 +30,11 @@ RUN git lfs install || true
 
 WORKDIR /app
 
-# Bring built server, runtime deps and static assets
-COPY --from=nodebuild /app/node_modules ./node_modules
-COPY --from=nodebuild /app/package.json ./package.json
+# Install Node runtime deps (prod only)
+COPY package.json package-lock.json* ./
+RUN npm ci --omit=dev || npm install --omit=dev
+
+# Bring built server and static assets
 COPY --from=nodebuild /app/dist ./dist
 COPY --from=nodebuild /app/public ./public
 
