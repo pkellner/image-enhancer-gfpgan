@@ -1,0 +1,33 @@
+[variables]
+PYTHON_BIN = "python3"
+PORT = "9200"
+PREDICTION_TIMEOUT_MS = "180000"
+
+[phases.setup]
+# System packages needed for Python, OpenCV, LMDB, git-lfs
+nixPkgs = [
+  "python311",
+  "python311Packages.pip",
+  "git",
+  "git-lfs",
+  "mesa",          # provides libGL
+  "glib",
+  "lmdb",
+  "pkg-config",
+]
+
+[phases.install]
+cmds = [
+  "pip install --no-cache-dir -r python/requirements.txt",
+  "npm ci || npm install",
+]
+
+[phases.build]
+cmds = [
+  "npm run build",
+]
+
+[phases.start]
+cmd = "node --enable-source-maps dist/server.js"
+
+

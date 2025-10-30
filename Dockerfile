@@ -30,7 +30,9 @@ RUN git lfs install || true
 
 WORKDIR /app
 
-# Bring built server and static assets
+# Bring built server, runtime deps and static assets
+COPY --from=nodebuild /app/node_modules ./node_modules
+COPY --from=nodebuild /app/package.json ./package.json
 COPY --from=nodebuild /app/dist ./dist
 COPY --from=nodebuild /app/public ./public
 
@@ -56,8 +58,12 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 
 # Prefetch GFPGAN model weights at build time to avoid runtime downloads
 RUN python - <<'PY'
-from gfpgan_runner import ensure_gfpgan_model
-print(ensure_gfpgan_model('GFPGANv1.4'))
+try:
+    from gfpgan_runner import ensure_gfpgan_model
+    print(ensure_gfpgan_model('GFPGANv1.4'))
+except Exception as e:
+    # If build has no egress, skip prefetch; runtime will download on first request
+    print('Prefetch skipped:', e)
 PY
 
 EXPOSE 9200
