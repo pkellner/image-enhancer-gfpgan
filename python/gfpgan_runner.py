@@ -112,6 +112,24 @@ def build_bg_upsampler(name: Optional[str], device: str, model_name: Optional[st
         eprint(f'Failed to init RealESRGAN, continuing without bg upsampler: {exc}')
         return None
 
+def _looks_like_bad_download(p: Path) -> bool:
+    try:
+        if not p.exists():
+            return True
+        if p.stat().st_size < 10 * 1024 * 1024:  # clearly too small for weights
+            return True
+        with open(p, 'rb') as f:
+            head = f.read(256)
+        l = head.strip().lower()
+        if l.startswith(b'version https://git-lfs.github.com/spec/v1'):
+            return True  # LFS pointer file
+        if l.startswith(b'<!doctype html') or l.startswith(b'<html'):
+            return True  # downloaded an HTML page instead of weights
+        return False
+    except Exception:
+        return True
+
+
 def ensure_gfpgan_model(version: Optional[str]) -> str:
     """Download GFPGAN weights to a local cache if missing and return the path.
 
@@ -131,13 +149,15 @@ def ensure_gfpgan_model(version: Optional[str]) -> str:
         candidate_urls = [
             'https://github.com/TencentARC/GFPGAN/releases/download/v1.3.0/GFPGANv1.4.pth',
             'https://raw.githubusercontent.com/TencentARC/GFPGAN/master/experiments/pretrained_models/GFPGANv1.4.pth',
+            # Additional mirrors to avoid LFS pointer/HTML issues
+            'https://huggingface.co/TencentARC/GFPGAN/resolve/main/weights/GFPGANv1.4.pth?download=true',
         ]
 
     cache_dir = Path.home() / '.cache' / 'gfpgan'
     cache_dir.mkdir(parents=True, exist_ok=True)
     model_path = cache_dir / filename
 
-    if model_path.exists() and model_path.stat().st_size > 10 * 1024 * 1024:
+    if model_path.exists() and not _looks_like_bad_download(model_path):
         return str(model_path)
 
     # Try to download from candidates
@@ -148,6 +168,14 @@ def ensure_gfpgan_model(version: Optional[str]) -> str:
             tmp_path = model_path.with_suffix('.tmp')
             with urllib.request.urlopen(url) as r, open(tmp_path, 'wb') as f:
                 f.write(r.read())
+            # Validate download
+            tmp_ok = not _looks_like_bad_download(tmp_path)
+            if not tmp_ok:
+                try:
+                    tmp_path.unlink(missing_ok=True)  # discard bad file
+                except Exception:
+                    pass
+                raise RuntimeError('downloaded file is not a valid GFPGAN weights blob')
             tmp_path.replace(model_path)
             eprint(f'Downloaded model to: {model_path}')
             return str(model_path)
